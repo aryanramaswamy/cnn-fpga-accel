@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+# MNIST download (big, re-downloadable)
+python/data/
+
+# Simulation / build output
+build/
+*.vcd
+*.fst
+*.wdb
+*.jou
+*.log
+*.pb
+xsim.dir/
+.Xil/
+
+# Vivado project folders (we rebuild these from scripts)
+vivado/*/
+*.cache/
+*.hw/
+*.runs/
+*.sim/
+*.ip_user_files/

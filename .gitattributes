@@ -1,0 +1,9 @@
+# Keep line endings correct no matter which OS you commit from
+*.sh   text eol=lf
+*.bat  text eol=crlf
+*.sv   text eol=lf
+*.v    text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf
+*.mem  text eol=lf
+*.xdc  text eol=lf
