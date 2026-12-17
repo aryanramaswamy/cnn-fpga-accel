@@ -4,6 +4,58 @@ An int8 LeNet-5 handwritten-digit accelerator written from scratch in SystemVeri
 for the Digilent Nexys A7-100T, verified bit-exact against a Python reference model
 with a UVM testbench.
 
+## Status
+
+- [x] Phase 0 — setup, spec, verification plan
+- [x] Phase 1 — train LeNet-5 (float)
+- [x] Phase 2 — quantize + bit-exact golden model
+- [ ] Phase 3 — microarchitecture on paper
+- [ ] Phase 4 — RTL + unit tests
+- [ ] Phase 5 — UVM testbench + regression
+- [ ] Phase 6 — board integration (UART, display, PC app)
+- [ ] Phase 7 — Vivado build + timing closure
+- [ ] Phase 8 — measurements + write-up
+
+## Results so far
+
+| Model | MNIST test accuracy (10,000 images) |
+|---|---|
+| Float (PyTorch, 10 epochs, Adam) | 98.87% |
+| Int8 golden model (integer-only) | 98.89% |
+| RTL | — (Phase 4/5) |
+
+- Quantization loss: **−0.02 points** (int8 matches float on 99.92% of images)
+- Parameters: **44,426** (≈ 44 KB at 8 bits)
+- Work per image: **≈ 282,000 multiply-accumulates**
+- Largest accumulator seen on real images: **18 bits** (hardware uses 32)
+
+## Number format (details in `docs/design_spec.md`)
+
+- Activations **uint8** (0–255), weights **int8**, biases and accumulators **int32**
+- All scales are powers of two, so rescaling is a shift:
+  `out = clamp((acc + 2^(s-1)) >> s, 0, 255)`  (the clamp is also the ReLU)
+
+| Layer | Weight frac bits | In frac bits | Out frac bits | Shift |
+|---|---|---|---|---|
+| conv1 | 7 | 8 | 6 | 9 |
+| conv2 | 7 | 6 | 5 | 8 |
+| fc1 | 7 | 5 | 3 | 9 |
+| fc2 | 7 | 3 | 3 | 7 |
+| fc3 | 8 | 3 | — (raw int32 scores) | — |
+
+## How to reproduce
+
+Windows, from the repo root, with the venv active (`.venv\Scripts\activate`):
+
+```
+python python\train.py               # train LeNet-5 -> python\lenet5_float.pt
+python python\export_weights.py      # -> weights_float.npz, data\mnist_uint8.npz
+python python\quantize.py            # -> weights_int.npz, quant_params.json
+python python\golden_model.py --selftest
+python python\export_mem.py          # -> mem\weights\*.mem, mem\vectors\*
+scripts\run_uvm_smoke.bat            # check UVM works in xsim
+```
+
 ## Folder layout
 
 | Folder | What goes in it |
@@ -13,18 +65,10 @@ with a UVM testbench.
 | `rtl/` | Synthesizable SystemVerilog (the hardware) |
 | `tb/unit/` | Small self-checking testbenches, one per RTL block |
 | `tb/uvm/` | UVM testbench for the full accelerator |
-| `mem/` | Generated `.mem` files (weights, biases, test vectors) |
+| `mem/` | Generated `.mem` files (weights committed; test vectors regenerated) |
 | `constraints/` | Nexys A7 pin constraints (`.xdc`) |
 | `scripts/` | Helper scripts (tool check, sim runs, regression, Vivado build) |
 
-## Status
+## Tools
 
-- [ ] Phase 0 — setup, spec, verification plan
-- [ ] Phase 1 — train LeNet-5 (float)
-- [ ] Phase 2 — quantize + bit-exact golden model
-- [ ] Phase 3 — microarchitecture on paper
-- [ ] Phase 4 — RTL + unit tests
-- [ ] Phase 5 — UVM testbench + regression
-- [ ] Phase 6 — board integration (UART, display, PC app)
-- [ ] Phase 7 — Vivado build + timing closure
-- [ ] Phase 8 — measurements + write-up
+Vivado 2025.2 (synthesis + xsim with UVM 1.2), Python 3 with PyTorch (CPU) and numpy.
