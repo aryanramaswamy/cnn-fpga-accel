@@ -1,0 +1,94 @@
+{
+  "FA_IN": 8,
+  "layers": {
+    "conv1": {
+      "fw": 7,
+      "fa_in": 8,
+      "bias_scale": 15,
+      "w_range": [
+        -81,
+        65
+      ],
+      "b_range": [
+        -11167,
+        1904
+      ],
+      "fa_out": 6,
+      "shift": 9,
+      "act_max_float": 2.684330422366884,
+      "max_abs_acc": 90985,
+      "acc_bits_needed": 18
+    },
+    "conv2": {
+      "fw": 7,
+      "fa_in": 6,
+      "bias_scale": 13,
+      "w_range": [
+        -85,
+        74
+      ],
+      "b_range": [
+        -1770,
+        1332
+      ],
+      "fa_out": 5,
+      "shift": 8,
+      "act_max_float": 7.066305941834898,
+      "max_abs_acc": 88506,
+      "acc_bits_needed": 18
+    },
+    "fc1": {
+      "fw": 7,
+      "fa_in": 5,
+      "bias_scale": 12,
+      "w_range": [
+        -89,
+        67
+      ],
+      "b_range": [
+        -410,
+        526
+      ],
+      "fa_out": 3,
+      "shift": 9,
+      "act_max_float": 16.393299018365926,
+      "max_abs_acc": 121626,
+      "acc_bits_needed": 18
+    },
+    "fc2": {
+      "fw": 7,
+      "fa_in": 3,
+      "bias_scale": 10,
+      "w_range": [
+        -69,
+        75
+      ],
+      "b_range": [
+        -144,
+        159
+      ],
+      "fa_out": 3,
+      "shift": 7,
+      "act_max_float": 23.201863596320266,
+      "max_abs_acc": 31069,
+      "acc_bits_needed": 16
+    },
+    "fc3": {
+      "fw": 8,
+      "fa_in": 3,
+      "bias_scale": 11,
+      "w_range": [
+        -126,
+        70
+      ],
+      "b_range": [
+        -276,
+        158
+      ],
+      "max_abs_acc": 71269,
+      "acc_bits_needed": 18
+    }
+  },
+  "accuracy_float": 0.9887,
+  "accuracy_int8": 0.9889
+}
