@@ -9,7 +9,7 @@ with a UVM testbench.
 - [x] Phase 0 — setup, spec, verification plan
 - [x] Phase 1 — train LeNet-5 (float)
 - [x] Phase 2 — quantize + bit-exact golden model
-- [ ] Phase 3 — microarchitecture on paper
+- [x] Phase 3 — microarchitecture on paper
 - [ ] Phase 4 — RTL + unit tests
 - [ ] Phase 5 — UVM testbench + regression
 - [ ] Phase 6 — board integration (UART, display, PC app)
@@ -28,6 +28,20 @@ with a UVM testbench.
 - Parameters: **44,426** (≈ 44 KB at 8 bits)
 - Work per image: **≈ 282,000 multiply-accumulates**
 - Largest accumulator seen on real images: **18 bits** (hardware uses 32)
+
+## Architecture (Phase 3)
+
+One shared engine runs every layer: an **8-lane MAC array** (one DSP each) fed by
+two ping-pong feature-map buffers and a packed weight ROM, driven by a 7-step
+layer table. Pooling is a separate pass; argmax picks the class from fc3's scores.
+
+| | This design (estimate) | Reference repo |
+|---|---|---|
+| BRAM36 | ≈ 14 | 124.5 |
+| DSP | 8 | 166 |
+| Latency | ≈ 53,000 cycles (0.53 ms @ 100 MHz) | — |
+
+Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_model.py`.
 
 ## Number format (details in `docs/design_spec.md`)
 
@@ -52,7 +66,9 @@ python python\train.py               # train LeNet-5 -> python\lenet5_float.pt
 python python\export_weights.py      # -> weights_float.npz, data\mnist_uint8.npz
 python python\quantize.py            # -> weights_int.npz, quant_params.json
 python python\golden_model.py --selftest
-python python\export_mem.py          # -> mem\weights\*.mem, mem\vectors\*
+python python\export_mem.py          # -> mem\weights\*.mem (incl. packed weights_p8.mem),
+                                     #    mem\vectors\*, rtl\cnn_params_pkg.sv
+python python\perf_model.py          # cycle / BRAM / DSP estimates for P = 1..16
 scripts\run_uvm_smoke.bat            # check UVM works in xsim
 ```
 

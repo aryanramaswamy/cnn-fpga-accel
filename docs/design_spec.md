@@ -1,6 +1,6 @@
 # Design Spec — int8 LeNet-5 Accelerator
 
-Status: Phases 0–2 filled in. Sections marked TBD are decided in later phases.
+Status: Phases 0–3 filled in.
 
 ## 1. Goal
 Classify a 28×28 grayscale handwritten digit (0–9) on a Nexys A7-100T.
@@ -64,29 +64,105 @@ out = (r < 0) ? 0 : (r > 255) ? 255 : r      // clamp = saturation + ReLU
 - fc3 outputs the raw int32 accumulators as the 10 scores.
 - argmax tie-break: the LOWER class index wins.
 
-## 5. Memory layout  (Phase 2 — current; may change in Phase 3)
-| File | Width | Order (last index changes fastest) |
+## 5. Memory layout  (Phase 3 — decided)
+
+### 5.1 Packed weight ROM  (`mem/weights/weights_p8.mem`, 5653 words × 64 bits)
+One read returns the weights for all P = 8 lanes. Layers are stored back to back
+(conv1, conv2, fc1, fc2, fc3), each starting at its `*_W_BASE`.
+```
+address = W_BASE[layer] + g*K + k
+word    = { w[g*P+7][k], ..., w[g*P+1][k], w[g*P+0][k] }   // lane 0 = bits [7:0]
+k       = c*25 + ky*5 + kx   (conv)      k = input index   (fc)
+```
+Lanes past the last real output (e.g. lanes 6–7 for conv1) hold 0.
+
+### 5.2 Packed bias ROM  (`mem/weights/biases_p8.mem`, 31 words × 256 bits)
+`address = B_BASE[layer] + g`, lane 0 = bits [31:0].
+
+### 5.3 Feature-map buffers A and B (ping-pong)
+Two 4096 × 8 RAMs (1 BRAM36 each). Data stored as [channel][row][col]:
+`addr = c*H*W + y*W + x`. The flattened fc input is just address 0..255.
+
+### 5.4 Generated constants
+`rtl/cnn_params_pkg.sv` is written by `python/export_mem.py` (P, ROM depths,
+`*_W_BASE`, `*_B_BASE`, `*_GROUPS`, `*_K`, `*_SHIFT`). Never edit it by hand.
+
+### 5.5 Plain per-layer files (for unit tests and debugging)
+| File | Width | Order |
 |---|---|---|
-| `mem/weights/conv1_w.mem`, `conv2_w.mem` | 8 bits | [out_ch][in_ch][ky][kx] |
-| `mem/weights/fc1_w.mem` … `fc3_w.mem` | 8 bits | [out][in] |
-| `mem/weights/*_b.mem` | 32 bits | [out] |
-| `mem/vectors/images.mem` | 8 bits | [image][row][col], 784 lines per image |
-| `mem/vectors/expected_scores.mem` | 32 bits | [image][class], 10 lines per image |
-| `mem/vectors/expected_class.mem` | 4 bits | [image] |
-| `mem/vectors/layers/img{i}_{layer}.mem` | 8 or 32 bits | [ch][row][col] or [neuron] |
+| `conv1_w.mem`, `conv2_w.mem` | 8 | [out_ch][in_ch][ky][kx] |
+| `fc1_w.mem` … `fc3_w.mem` | 8 | [out][in] |
+| `*_b.mem` | 32 | [out] |
+| `vectors/images.mem` | 8 | [image][row][col], 784 lines per image |
+| `vectors/expected_scores.mem` | 32 | [image][class], 10 lines per image |
+| `vectors/expected_class.mem` | 4 | [image] |
+| `vectors/layers/img{i}_{layer}.mem` | 8 / 32 | [ch][row][col] or [neuron] |
 
-All values are two's-complement hex, one per line (`$readmemh` format).
+## 6. Microarchitecture  (Phase 3 — decided)
 
-## 6. Microarchitecture  (Phase 3 — TBD)
-- Number of parallel MACs (P): parameter, default TBD
-- Block diagram: TBD
+### 6.1 Shared engine
+- One MAC array with **P = 8 lanes** (parameter). Each lane computes a DIFFERENT
+  output channel (conv) or neuron (fc). All lanes get the SAME input byte each cycle.
+- Lane datapath: `acc <= (first ? bias : acc) + $signed(weight) * $signed({1'b0, act})`
+  (int8 × uint8, 32-bit accumulator, one DSP48 per lane).
+- After the last of K inputs: requantize every lane (section 4.3), then write the
+  P results to the destination buffer one per cycle.
+- Pooling is a separate pass (4 reads → max → 1 write), not done in the MAC array.
+- fc3 skips requantize; its 10 accumulators are the scores. Argmax scans them
+  one per cycle (ties: lower index wins).
 
-## 7. `cnn_top` interface  (Phase 3 — TBD)
+### 6.2 Layer table (the controller runs these 7 steps in order)
+| Step | Op | Read → write | Output shape | Groups (P=8) | K | Shift |
+|---|---|---|---|---|---|---|
+| 0 | conv1 | A → B | 6×24×24 | 1 | 25 | 9 |
+| 1 | pool1 | B → A | 6×12×12 | — | 4 | — |
+| 2 | conv2 | A → B | 16×8×8 | 2 | 150 | 8 |
+| 3 | pool2 | B → A | 16×4×4 | — | 4 | — |
+| 4 | fc1 | A → B | 120 | 15 | 256 | 9 |
+| 5 | fc2 | B → A | 84 | 11 | 120 | 7 |
+| 6 | fc3 | A → scores | 10 | 2 | 84 | — |
+
+The input image is loaded into buffer A before step 0.
+
+### 6.3 Loop order and addresses
+```
+conv: for y, for x, for g:                 // output position, lane group
+        for c, for ky, for kx:             // k = c*25 + ky*5 + kx
+          act  = SRC[c*Hin*Win + (y+ky)*Win + (x+kx)]
+          wgt  = WROM[W_BASE + g*K + k]     // P bytes, one per lane
+        DST[(g*P+p)*Hout*Wout + y*Wout + x] = requant(lane p)   for each real lane p
+fc:   for g: for k: act = SRC[k];  then DST[g*P+p] = requant(lane p)
+pool: for c, y, x: DST[c*Ho*Wo + y*Wo + x] = max of SRC at (c, 2y+dy, 2x+dx), dy,dx in {0,1}
+```
+
+### 6.4 Estimates  (from `python/perf_model.py`)
+| P | Cycles / image | Time @100 MHz | DSP | BRAM36 | Lane busy |
+|---|---|---|---|---|---|
+| 1 | 314,309 | 3.1 ms | 1 | 13 | 90% |
+| 4 | 95,315 | 0.95 ms | 4 | 13 | 74% |
+| **8** | **52,949** | **0.53 ms** | **8** | **14** | **66%** |
+| 16 | 45,112 | 0.45 ms | 16 | 14 | 39% |
+
+P = 8 chosen: going to 16 doubles the DSPs for only 15% more speed.
+Reference design: 124.5 BRAM36, 166 DSP.
+
+## 7. `cnn_top` interface  (Phase 3 — decided)
 | Signal | Dir | Width | Meaning |
 |---|---|---|---|
-| clk | in | 1 | 100 MHz clock |
-| rst | in | 1 | synchronous reset, active high |
-| TBD | | | |
+| `clk` | in | 1 | 100 MHz clock |
+| `rst` | in | 1 | synchronous reset, active high |
+| `s_valid` | in | 1 | pixel stream: data is valid |
+| `s_ready` | out | 1 | pixel stream: accelerator can take a pixel (low while busy) |
+| `s_data` | in | 8 | pixel value 0..255, row by row, 784 per image |
+| `busy` | out | 1 | high from the 784th pixel until `done` |
+| `done` | out | 1 | one-cycle pulse when the result is ready |
+| `class_o` | out | 4 | predicted digit 0..9, held until the next `done` |
+| `scores_o` | out | 10 × 32 | fc3 scores (signed), held until the next `done` |
+| `dbg_step` | out | 3 | current layer-table step (for the testbench and ILA) |
+
+Rules: a pixel transfers on a cycle where `s_valid && s_ready`. Inference starts
+automatically after the 784th pixel. Reset may arrive at any time and returns
+everything to idle.
 
 ## 8. Targets
 | Metric | Target |
@@ -94,4 +170,6 @@ All values are two's-complement hex, one per line (`$readmemh` format).
 | RTL vs golden model match | 100% of test images |
 | Accuracy (int8) | ≥ 98.5% on MNIST test set (golden model: 98.89%) |
 | Timing | WNS ≥ 0 at 100 MHz |
-| BRAM | far below the reference design's 124.5 BRAM36 |
+| BRAM | ≈ 14 BRAM36 (reference design: 124.5) |
+| DSP | 8 (reference design: 166) |
+| Latency | ≈ 53,000 cycles ≈ 0.53 ms per image |
