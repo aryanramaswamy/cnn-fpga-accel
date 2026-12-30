@@ -11,6 +11,12 @@ with a UVM testbench.
 - [x] Phase 2 — quantize + bit-exact golden model
 - [x] Phase 3 — microarchitecture on paper
 - [ ] Phase 4 — RTL + unit tests
+  - [x] `mac_lane` + `requant` (718 cases pass)
+  - [ ] feature-map buffers + weight/bias ROMs
+  - [ ] pool unit
+  - [ ] address generator + controller
+  - [ ] argmax
+  - [ ] `cnn_top`
 - [ ] Phase 5 — UVM testbench + regression
 - [ ] Phase 6 — board integration (UART, display, PC app)
 - [ ] Phase 7 — Vivado build + timing closure
@@ -43,6 +49,15 @@ layer table. Pooling is a separate pass; argmax picks the class from fc3's score
 
 Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_model.py`.
 
+## Verification so far
+
+| Block | Test | Cases | Result |
+|---|---|---|---|
+| `mac_lane` + `requant` | `tb/unit/tb_mac_requant.sv` | 18 directed + 500 random + 200 from the real network | PASS |
+
+Mutation check: planting a signed-activation bug or dropping the rounding constant
+makes the test fail, so it really does catch these errors.
+
 ## Number format (details in `docs/design_spec.md`)
 
 - Activations **uint8** (0–255), weights **int8**, biases and accumulators **int32**
@@ -70,6 +85,8 @@ python python\export_mem.py          # -> mem\weights\*.mem (incl. packed weight
                                      #    mem\vectors\*, rtl\cnn_params_pkg.sv
 python python\perf_model.py          # cycle / BRAM / DSP estimates for P = 1..16
 scripts\run_uvm_smoke.bat            # check UVM works in xsim
+python python\gen_unit_vectors.py    # -> mem\unit\mac_requant_vectors.txt
+scripts\run_unit.bat tb_mac_requant  # unit test: MAC lane + requantize
 ```
 
 ## Folder layout
