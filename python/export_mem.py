@@ -54,7 +54,7 @@ def pack_roms(Q, P, wdir):
         b = Q[f"{L}_b"]
         n_out, K = w.shape
         G = -(-n_out // P)                                      # ceil division
-        info[L] = dict(w_base=len(w_words), b_base=len(b_words), groups=G, K=K)
+        info[L] = dict(w_base=len(w_words), b_base=len(b_words), groups=G, K=K, n_out=n_out)
         for g in range(G):
             lanes = [g * P + p for p in range(P)]
             bw = 0
@@ -104,11 +104,12 @@ def write_params_pkg(Q, P, info, n_w, n_b):
     ]
     for L in WEIGHT_LAYERS:
         d, U = info[L], L.upper()
-        lines += [f"  // {L}: {d['groups']} group(s), K = {d['K']}",
+        lines += [f"  // {L}: {d['n_out']} outputs, {d['groups']} group(s), K = {d['K']}",
                   f"  localparam int {U}_W_BASE = {d['w_base']};",
                   f"  localparam int {U}_B_BASE = {d['b_base']};",
                   f"  localparam int {U}_GROUPS = {d['groups']};",
-                  f"  localparam int {U}_K      = {d['K']};"]
+                  f"  localparam int {U}_K      = {d['K']};",
+                  f"  localparam int {U}_N_OUT  = {d['n_out']};"]
         if f"{L}_shift" in Q:
             lines.append(f"  localparam int {U}_SHIFT  = {Q[f'{L}_shift']};")
     lines.append("endpackage")

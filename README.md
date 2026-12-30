@@ -12,7 +12,7 @@ with a UVM testbench.
 - [x] Phase 3 — microarchitecture on paper
 - [ ] Phase 4 — RTL + unit tests
   - [x] `mac_lane` + `requant` (718 cases pass)
-  - [ ] feature-map buffers + weight/bias ROMs
+  - [x] feature-map buffers + weight/bias ROMs (every weight and bias checked)
   - [ ] pool unit
   - [ ] address generator + controller
   - [ ] argmax
@@ -54,9 +54,12 @@ Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_mo
 | Block | Test | Cases | Result |
 |---|---|---|---|
 | `mac_lane` + `requant` | `tb/unit/tb_mac_requant.sv` | 18 directed + 500 random + 200 from the real network | PASS |
+| `rom_sync`, `ram_sdp` | `tb/unit/tb_memories.sv` | read latency, all 44,426 weights + biases vs. plain per-layer files, 4096-word RAM fill/readback, simultaneous read/write | PASS |
 
-Mutation check: planting a signed-activation bug or dropping the rounding constant
-makes the test fail, so it really does catch these errors.
+Mutation checks (each makes its test FAIL, so the tests really catch these bugs):
+- treating the uint8 activation as signed, or dropping the rounding constant
+- a ROM with no read register (data one cycle too early)
+- an off-by-one layer base address in the weight ROM
 
 ## Number format (details in `docs/design_spec.md`)
 
@@ -87,6 +90,7 @@ python python\perf_model.py          # cycle / BRAM / DSP estimates for P = 1..1
 scripts\run_uvm_smoke.bat            # check UVM works in xsim
 python python\gen_unit_vectors.py    # -> mem\unit\mac_requant_vectors.txt
 scripts\run_unit.bat tb_mac_requant  # unit test: MAC lane + requantize
+scripts\run_unit.bat tb_memories     # unit test: weight/bias ROMs + feature-map RAM
 ```
 
 ## Folder layout
