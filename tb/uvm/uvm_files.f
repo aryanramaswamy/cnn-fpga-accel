@@ -1,0 +1,12 @@
+rtl/cnn_params_pkg.sv
+rtl/mac_lane.sv
+rtl/requant.sv
+rtl/rom_sync.sv
+rtl/ram_sdp.sv
+rtl/pool2x2.sv
+rtl/mac_engine.sv
+rtl/cnn_top.sv
+tb/uvm/cnn_ref_pkg.sv
+tb/uvm/cnn_if.sv
+tb/uvm/cnn_uvm_pkg.sv
+tb/uvm/tb_top.sv

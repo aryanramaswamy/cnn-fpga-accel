@@ -17,6 +17,8 @@ with a UVM testbench.
   - [x] `mac_engine`: address generator + 8 lanes + requantize + write-back (25 layer runs)
   - [x] controller + argmax + image loader = `cnn_top` (1,004 images bit-exact)
 - [ ] Phase 5 — UVM testbench + regression
+  - [x] 5a: UVM env (agent, driver, monitors, scoreboard with SV reference model), 7 SVA assertions, MNIST + random sequences: 1,250 images, 0 mismatches
+  - [ ] 5b: functional coverage, mid-inference resets, faster runs, multi-seed regression
 - [ ] Phase 6 — board integration (UART, display, PC app)
 - [ ] Phase 7 — Vivado build + timing closure
 - [ ] Phase 8 — measurements + write-up
@@ -56,6 +58,8 @@ Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_mo
 | `rom_sync`, `ram_sdp` | `tb/unit/tb_memories.sv` | read latency, all 44,426 weights + biases vs. plain per-layer files, 4096-word RAM fill/readback, simultaneous read/write | PASS |
 | `mac_engine` | `tb/unit/tb_mac_engine.sv` | all 5 MAC layers × 5 images with the real weight/bias ROMs vs. golden model (incl. fc3 int32 scores); write monitor (each output address exactly once); no stray writes; exact cycle count | PASS |
 | `cnn_top` (whole accelerator) | `tb/unit/tb_cnn_top.sv` | 1,000 MNIST + 4 corner-case images streamed in with random `s_valid` gaps; every class and all 10 scores vs. golden model; reset in the middle of an inference; protocol monitors (`s_ready` low while busy, 1-cycle `done`, results change only on `done`, `dbg_step` in order); timeouts on every wait | PASS (1,004 / 1,004) |
+| SV reference model | `tb/unit/tb_ref_model.sv` | `cnn_ref_pkg` (plain-loop int8 LeNet-5 in SystemVerilog) vs. Python golden model on all 1,004 images | PASS |
+| **UVM** (`cnn_top`) | `tb/uvm/` `full_test` | 1,000 MNIST + 250 constrained-random images (noise, sparse strokes, corner cases), random `s_valid` gaps; scoreboard checks received pixels, class and all 10 scores vs. the SV reference model; 7 SVA protocol assertions always on | PASS (1,250 / 1,250, 0 UVM errors) |
 | `pool2x2` | `tb/unit/tb_pool.sv` | 10 real passes (pool1/pool2 vs. golden model) + 5 random shapes; write monitor (exactly one write per output, in order); no stray writes; exact cycle count (4 × outputs + 2) | PASS |
 
 Mutation checks (each makes its test FAIL, so the tests really catch these bugs):
@@ -106,6 +110,9 @@ scripts\run_unit.bat tb_memories     # unit test: weight/bias ROMs + feature-map
 scripts\run_unit.bat tb_pool         # unit test: 2x2 max-pool pass
 scripts\run_unit.bat tb_mac_engine   # unit test: one conv/fc layer at a time (takes a minute)
 scripts\run_unit.bat tb_cnn_top "N=1004"   # whole accelerator, all exported images (~4 min)
+scripts\run_unit.bat tb_ref_model "N=1004" # SV reference model vs. Python golden model
+scripts\run_uvm.bat mnist_test 20          # UVM: 20 MNIST images (tests: mnist_test, random_test, full_test)
+scripts\run_uvm.bat full_test 1000 1       # UVM: 1,000 MNIST + 250 random images, seed 1
 ```
 
 ## Folder layout
