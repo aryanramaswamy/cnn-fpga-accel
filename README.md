@@ -10,12 +10,12 @@ with a UVM testbench.
 - [x] Phase 1 — train LeNet-5 (float)
 - [x] Phase 2 — quantize + bit-exact golden model
 - [x] Phase 3 — microarchitecture on paper
-- [ ] Phase 4 — RTL + unit tests
+- [x] Phase 4 — RTL + unit tests
   - [x] `mac_lane` + `requant` (718 cases pass)
   - [x] feature-map buffers + weight/bias ROMs (every weight and bias checked)
   - [x] pool unit (15 passes, write-monitored)
   - [x] `mac_engine`: address generator + 8 lanes + requantize + write-back (25 layer runs)
-  - [ ] controller + argmax + image loader = `cnn_top`
+  - [x] controller + argmax + image loader = `cnn_top` (1,004 images bit-exact)
 - [ ] Phase 5 — UVM testbench + regression
 - [ ] Phase 6 — board integration (UART, display, PC app)
 - [ ] Phase 7 — Vivado build + timing closure
@@ -27,7 +27,7 @@ with a UVM testbench.
 |---|---|
 | Float (PyTorch, 10 epochs, Adam) | 98.87% |
 | Int8 golden model (integer-only) | 98.89% |
-| RTL | — (Phase 4/5) |
+| RTL (`cnn_top` in xsim, first 1,000 test images) | 98.2% (982 / 1000), bit-exact with the golden model on all 1,004 images |
 
 - Quantization loss: **−0.02 points** (int8 matches float on 99.92% of images)
 - Parameters: **44,426** (≈ 44 KB at 8 bits)
@@ -44,7 +44,7 @@ layer table. Pooling is a separate pass; argmax picks the class from fc3's score
 |---|---|---|
 | BRAM36 | ≈ 14 | 124.5 |
 | DSP | 8 | 166 |
-| Latency | ≈ 43,500 cycles (0.44 ms @ 100 MHz), measured layer by layer | — |
+| Latency | 43,481 cycles per image (0.43 ms @ 100 MHz), measured end to end | — |
 
 Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_model.py`.
 
@@ -55,6 +55,7 @@ Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_mo
 | `mac_lane` + `requant` | `tb/unit/tb_mac_requant.sv` | 18 directed + 500 random + 200 from the real network | PASS |
 | `rom_sync`, `ram_sdp` | `tb/unit/tb_memories.sv` | read latency, all 44,426 weights + biases vs. plain per-layer files, 4096-word RAM fill/readback, simultaneous read/write | PASS |
 | `mac_engine` | `tb/unit/tb_mac_engine.sv` | all 5 MAC layers × 5 images with the real weight/bias ROMs vs. golden model (incl. fc3 int32 scores); write monitor (each output address exactly once); no stray writes; exact cycle count | PASS |
+| `cnn_top` (whole accelerator) | `tb/unit/tb_cnn_top.sv` | 1,000 MNIST + 4 corner-case images streamed in with random `s_valid` gaps; every class and all 10 scores vs. golden model; reset in the middle of an inference; protocol monitors (`s_ready` low while busy, 1-cycle `done`, results change only on `done`, `dbg_step` in order); timeouts on every wait | PASS (1,004 / 1,004) |
 | `pool2x2` | `tb/unit/tb_pool.sv` | 10 real passes (pool1/pool2 vs. golden model) + 5 random shapes; write monitor (exactly one write per output, in order); no stray writes; exact cycle count (4 × outputs + 2) | PASS |
 
 Mutation checks (each makes its test FAIL, so the tests really catch these bugs):
@@ -66,6 +67,11 @@ Mutation checks (each makes its test FAIL, so the tests really catch these bugs)
   the final memory contents were still correct)
 - MAC engine: `first` flag not delayed to match the memory latency; kernel row/column
   swapped in the input address; output address missing the channel stride
+
+Testbench bug found along the way: the first `tb_cnn_top` checked the valid/ready
+handshake AFTER the clock edge, so it missed the 784th pixel being accepted and
+hung. Fixed by sampling `s_valid && s_ready` before the edge (like the hardware),
+and every wait now has a timeout.
 
 ## Number format (details in `docs/design_spec.md`)
 
@@ -99,6 +105,7 @@ scripts\run_unit.bat tb_mac_requant  # unit test: MAC lane + requantize
 scripts\run_unit.bat tb_memories     # unit test: weight/bias ROMs + feature-map RAM
 scripts\run_unit.bat tb_pool         # unit test: 2x2 max-pool pass
 scripts\run_unit.bat tb_mac_engine   # unit test: one conv/fc layer at a time (takes a minute)
+scripts\run_unit.bat tb_cnn_top "N=1004"   # whole accelerator, all exported images (~4 min)
 ```
 
 ## Folder layout

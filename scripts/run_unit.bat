@@ -1,6 +1,7 @@
 @echo off
 REM Runs one unit testbench in Vivado's simulator (xsim).
 REM Usage (from the repo root):   scripts\run_unit.bat tb_mac_requant
+REM Optional 2nd argument = one extra plusarg, IN QUOTES:  scripts\run_unit.bat tb_cnn_top "N=5"
 REM The file list is tb\unit\<name>.f  (one source file per line, paths from repo root)
 REM Test vectors are passed as +VEC=<repo>\mem\unit\<name minus "tb_">_vectors.txt
 setlocal enabledelayedexpansion
@@ -34,7 +35,9 @@ pushd build\unit\%TB%
 
 call xvlog -sv %FILES% || goto :fail
 call xelab %TB% -s %TB%_sim -timescale 1ns/1ps || goto :fail
-call xsim %TB%_sim -R -testplusarg "VEC=%VEC%" || goto :fail
+set EXTRA=
+if not "%~2"=="" set EXTRA=-testplusarg "%~2"
+call xsim %TB%_sim -R -testplusarg "VEC=%VEC%" %EXTRA% || goto :fail
 
 popd
 exit /b 0
