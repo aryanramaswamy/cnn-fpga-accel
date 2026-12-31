@@ -11,10 +11,15 @@
 //
 // ASSERTIONS (SVA) check the interface rules from design spec section 7 on
 // every clock edge, for the whole simulation, no matter which test runs.
+// Failures are reported with `uvm_error, so they count in the UVM report
+// summary (UVM_ERROR) and make the test fail. A plain $error would not.
 
 `timescale 1ns/1ps
 
 interface cnn_if (input logic clk);
+    import uvm_pkg::*;
+    `include "uvm_macros.svh"
+
     logic             rst     = 1'b1;   // start in reset until the driver releases it
     logic             s_valid = 1'b0;
     logic             s_ready;
@@ -28,7 +33,7 @@ interface cnn_if (input logic clk);
     clocking drv_cb @(posedge clk);
         default input #1step output #1;
         output rst, s_valid, s_data;
-        input  s_ready, busy;
+        input  s_ready, busy, dbg_step;      // dbg_step: so the driver can aim a reset at a layer
     endclocking
 
     clocking mon_cb @(posedge clk);
@@ -39,24 +44,26 @@ interface cnn_if (input logic clk);
     // ---------------- assertions (spec section 7) ----------------
     // A1: never ready while busy, always ready while idle
     a_ready_busy: assert property (@(posedge clk) disable iff (rst) busy |-> !s_ready)
-        else $error("SVA: s_ready high while busy");
+        else `uvm_error("SVA", "SVA: s_ready high while busy")
     a_ready_idle: assert property (@(posedge clk) disable iff (rst) !busy |-> s_ready)
-        else $error("SVA: s_ready low while idle");
+        else `uvm_error("SVA", "SVA: s_ready low while idle")
     // A2: done is a single-cycle pulse
     a_done_pulse: assert property (@(posedge clk) disable iff (rst) done |=> !done)
-        else $error("SVA: done high for more than one cycle");
-    // A3: the result only changes together with done
+        else `uvm_error("SVA", "SVA: done high for more than one cycle")
+    // A3: the result only changes together with done, or because of a reset
+    //     (reset clears it; with a 1-cycle reset that change is first visible
+    //     on the edge right after rst falls, hence !$past(rst))
     a_result_stable: assert property (@(posedge clk) disable iff (rst)
-                                      !done |-> ($stable(class_o) && $stable(scores_o)))
-        else $error("SVA: class_o/scores_o changed without done");
+                                      (!done && !$past(rst)) |-> ($stable(class_o) && $stable(scores_o)))
+        else `uvm_error("SVA", "SVA: class_o/scores_o changed without done")
     // A4: the predicted class is always a digit
     a_class_range: assert property (@(posedge clk) disable iff (rst) class_o <= 4'd9)
-        else $error("SVA: class_o out of range");
+        else `uvm_error("SVA", "SVA: class_o out of range")
     // A5: no unknown (X/Z) values on the outputs once out of reset
     a_no_x: assert property (@(posedge clk) disable iff (rst)
                              !$isunknown({s_ready, busy, done, class_o, dbg_step}))
-        else $error("SVA: X or Z on an output");
+        else `uvm_error("SVA", "SVA: X or Z on an output")
     // A6: dbg_step never goes past 6
     a_step_range: assert property (@(posedge clk) disable iff (rst) dbg_step <= 3'd6)
-        else $error("SVA: dbg_step out of range");
+        else `uvm_error("SVA", "SVA: dbg_step out of range")
 endinterface

@@ -16,9 +16,9 @@ with a UVM testbench.
   - [x] pool unit (15 passes, write-monitored)
   - [x] `mac_engine`: address generator + 8 lanes + requantize + write-back (25 layer runs)
   - [x] controller + argmax + image loader = `cnn_top` (1,004 images bit-exact)
-- [ ] Phase 5 — UVM testbench + regression
+- [x] Phase 5 — UVM testbench + regression
   - [x] 5a: UVM env (agent, driver, monitors, scoreboard with SV reference model), 7 SVA assertions, MNIST + random sequences: 1,250 images, 0 mismatches
-  - [ ] 5b: functional coverage, mid-inference resets, faster runs, multi-seed regression
+  - [x] 5b: functional coverage, mid-inference resets, 10× faster runs, multi-seed regression: 7/7 runs, 1,713 images, 99% coverage
 - [ ] Phase 6 — board integration (UART, display, PC app)
 - [ ] Phase 7 — Vivado build + timing closure
 - [ ] Phase 8 — measurements + write-up
@@ -77,6 +77,46 @@ handshake AFTER the clock edge, so it missed the 784th pixel being accepted and
 hung. Fixed by sampling `s_valid && s_ready` before the edge (like the hardware),
 and every wait now has a timeout.
 
+## UVM regression (Phase 5)
+
+`python scripts\regression.py` compiles the UVM testbench once and runs every test
+with several seeds. Latest full run:
+
+| Test | Seed | Images checked | Reset mid-image | Mismatches | Accuracy | Coverage | Reset coverage | UVM errors | SVA failures | Result |
+|---|---|---|---|---|---|---|---|---|---|---|
+| mnist_test | 1 | 200 | 0 | 0 | 198/200 | 78.4% | — | 0 | 0 | PASS |
+| random_test | 1 | 100 | 0 | 0 | — | 62.1% | — | 0 | 0 | PASS |
+| random_test | 2 | 100 | 0 | 0 | — | 64.6% | — | 0 | 0 | PASS |
+| reset_test | 1 | 38 | 22 | 0 | 38/38 | 56.9% | 87.5% | 0 | 0 | PASS |
+| reset_test | 2 | 41 | 19 | 0 | 41/41 | 55.4% | 100% | 0 | 0 | PASS |
+| reset_test | 3 | 33 | 27 | 0 | 33/33 | 55.4% | 100% | 0 | 0 | PASS |
+| full_test | 1 | 1201 | 49 | 0 | 933/951 | 99.0% | 100% | 0 | 0 | PASS |
+
+**7 / 7 runs pass: 1,713 images bit-exact, 117 mid-image resets, 12 min 40 s total.**
+
+What the testbench does:
+- **Agent** (sequencer, driver, input monitor) drives the valid/ready pixel stream
+  through clocking blocks (inputs sampled before the edge), with constrained-random
+  `s_valid` gaps and resets aimed at any layer step or the pixel load
+- **Scoreboard** checks the pixels the DUT received, then the class and all 10 scores
+  against `cnn_ref_pkg`, an independent plain-loop SystemVerilog model of the int8
+  network (itself checked against the Python golden model on 1,004 images); images
+  interrupted by reset are expected to produce no result
+- **Functional coverage**: predicted digit, image kind (MNIST, noise, sparse,
+  black, white, checkerboard, single dot), gap level, digit × gap cross, right/wrong
+  prediction, and where each reset landed (7 steps + loading)
+- **7 SVA assertions** in the interface (ready/busy, one-cycle `done`, results only
+  change on `done` or reset, no X, ranges), reported through UVM so any failure
+  fails the test
+
+Lessons recorded along the way:
+- Making 784 pixels `rand` made xsim's solver ~10× slower and grew memory to 2.4 GB;
+  only the small knobs are `rand` now, pixels come from `$urandom` loops
+- An assertion caught a gap in the spec: reset also clears `class_o`/`scores_o`;
+  the spec and the assertion now both say so
+- SVA failures reported with `$error` don't count in UVM's summary; they now use
+  `` `uvm_error ``
+
 ## Number format (details in `docs/design_spec.md`)
 
 - Activations **uint8** (0–255), weights **int8**, biases and accumulators **int32**
@@ -113,6 +153,9 @@ scripts\run_unit.bat tb_cnn_top "N=1004"   # whole accelerator, all exported ima
 scripts\run_unit.bat tb_ref_model "N=1004" # SV reference model vs. Python golden model
 scripts\run_uvm.bat mnist_test 20          # UVM: 20 MNIST images (tests: mnist_test, random_test, full_test)
 scripts\run_uvm.bat full_test 1000 1       # UVM: 1,000 MNIST + 250 random images, seed 1
+scripts\run_uvm.bat reset_test 60 2        # UVM: 60 MNIST images, ~40% reset mid-image
+python scripts\regression.py               # every UVM test x several seeds, summary table (~13 min)
+python scripts\regression.py --quick       # same with 1/5 the images (~3 min)
 ```
 
 ## Folder layout

@@ -183,7 +183,8 @@ Reference design: 124.5 BRAM36, 166 DSP.
 
 Rules: a pixel transfers on a cycle where `s_valid && s_ready`. Inference starts
 automatically after the 784th pixel. Reset may arrive at any time and returns
-everything to idle.
+everything to idle; it also clears `class_o` and `scores_o` to 0 (the only way
+they change other than on `done`).
 
 ## 8. Targets
 | Metric | Target |
