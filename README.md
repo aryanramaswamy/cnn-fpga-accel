@@ -14,9 +14,8 @@ with a UVM testbench.
   - [x] `mac_lane` + `requant` (718 cases pass)
   - [x] feature-map buffers + weight/bias ROMs (every weight and bias checked)
   - [x] pool unit (15 passes, write-monitored)
-  - [ ] address generator + controller
-  - [ ] argmax
-  - [ ] `cnn_top`
+  - [x] `mac_engine`: address generator + 8 lanes + requantize + write-back (25 layer runs)
+  - [ ] controller + argmax + image loader = `cnn_top`
 - [ ] Phase 5 — UVM testbench + regression
 - [ ] Phase 6 — board integration (UART, display, PC app)
 - [ ] Phase 7 — Vivado build + timing closure
@@ -45,7 +44,7 @@ layer table. Pooling is a separate pass; argmax picks the class from fc3's score
 |---|---|---|
 | BRAM36 | ≈ 14 | 124.5 |
 | DSP | 8 | 166 |
-| Latency | ≈ 53,000 cycles (0.53 ms @ 100 MHz) | — |
+| Latency | ≈ 43,500 cycles (0.44 ms @ 100 MHz), measured layer by layer | — |
 
 Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_model.py`.
 
@@ -55,6 +54,7 @@ Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_mo
 |---|---|---|---|
 | `mac_lane` + `requant` | `tb/unit/tb_mac_requant.sv` | 18 directed + 500 random + 200 from the real network | PASS |
 | `rom_sync`, `ram_sdp` | `tb/unit/tb_memories.sv` | read latency, all 44,426 weights + biases vs. plain per-layer files, 4096-word RAM fill/readback, simultaneous read/write | PASS |
+| `mac_engine` | `tb/unit/tb_mac_engine.sv` | all 5 MAC layers × 5 images with the real weight/bias ROMs vs. golden model (incl. fc3 int32 scores); write monitor (each output address exactly once); no stray writes; exact cycle count | PASS |
 | `pool2x2` | `tb/unit/tb_pool.sv` | 10 real passes (pool1/pool2 vs. golden model) + 5 random shapes; write monitor (exactly one write per output, in order); no stray writes; exact cycle count (4 × outputs + 2) | PASS |
 
 Mutation checks (each makes its test FAIL, so the tests really catch these bugs):
@@ -64,6 +64,8 @@ Mutation checks (each makes its test FAIL, so the tests really catch these bugs)
 - pool unit ignoring the read latency (`ph` instead of `ph_d`)
 - pool unit writing on every read (only caught after adding the write monitor:
   the final memory contents were still correct)
+- MAC engine: `first` flag not delayed to match the memory latency; kernel row/column
+  swapped in the input address; output address missing the channel stride
 
 ## Number format (details in `docs/design_spec.md`)
 
@@ -96,6 +98,7 @@ python python\gen_unit_vectors.py    # -> mem\unit\mac_requant_vectors.txt
 scripts\run_unit.bat tb_mac_requant  # unit test: MAC lane + requantize
 scripts\run_unit.bat tb_memories     # unit test: weight/bias ROMs + feature-map RAM
 scripts\run_unit.bat tb_pool         # unit test: 2x2 max-pool pass
+scripts\run_unit.bat tb_mac_engine   # unit test: one conv/fc layer at a time (takes a minute)
 ```
 
 ## Folder layout

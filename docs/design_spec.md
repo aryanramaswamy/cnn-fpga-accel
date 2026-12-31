@@ -105,8 +105,15 @@ Two 4096 × 8 RAMs (1 BRAM36 each). Data stored as [channel][row][col]:
   output channel (conv) or neuron (fc). All lanes get the SAME input byte each cycle.
 - Lane datapath: `acc <= (first ? bias : acc) + $signed(weight) * $signed({1'b0, act})`
   (int8 × uint8, 32-bit accumulator, one DSP48 per lane).
-- After the last of K inputs: requantize every lane (section 4.3), then write the
-  P results to the destination buffer one per cycle.
+- After the last of K inputs: requantize every lane (section 4.3) and copy all P
+  results into a holding bank in one cycle. The bank is written to the destination
+  buffer one value per cycle WHILE the lanes already compute the next group, so the
+  write-back costs no extra time (requires K > P + 2; smallest K is 25).
+- Pipeline: stage 0 issues addresses, stage 1 receives memory data and does the
+  MAC, stage 2 captures finished sums. Stage-0 information (first/last, group,
+  position) travels with the data as delayed copies (s1_*, s2_*).
+- Implemented in `rtl/mac_engine.sv` (one layer per `start`); `rtl/pool2x2.sv`
+  does the pooling passes.
 - Pooling is a separate pass (4 reads → max → 1 write), not done in the MAC array.
 - fc3 skips requantize; its 10 accumulators are the scores. Argmax scans them
   one per cycle (ties: lower index wins).
@@ -144,6 +151,20 @@ pool: for c, y, x: DST[c*Ho*Wo + y*Wo + x] = max of SRC at (c, 2y+dy, 2x+dx), dy
 | 16 | 45,112 | 0.45 ms | 16 | 14 | 39% |
 
 P = 8 chosen: going to 16 doubles the DSPs for only 15% more speed.
+
+**Measured in unit tests (P = 8):** the MAC layers take 38,974 cycles and the two
+pooling passes 4,484, about **43,500 cycles (0.44 ms)** per image, faster than the
+estimate above because the write-back overlaps the next group's MACs.
+
+| Layer | Cycles (measured) | Formula |
+|---|---|---|
+| conv1 | 14,410 | 576 × 1 × 25 + 4 + 6 |
+| pool1 | 3,458 | 4 × 864 + 2 |
+| conv2 | 19,212 | 64 × 2 × 150 + 4 + 8 |
+| pool2 | 1,026 | 4 × 256 + 2 |
+| fc1 | 3,852 | 15 × 256 + 4 + 8 |
+| fc2 | 1,328 | 11 × 120 + 4 + 4 |
+| fc3 | 172 | 2 × 84 + 4 |
 Reference design: 124.5 BRAM36, 166 DSP.
 
 ## 7. `cnn_top` interface  (Phase 3 — decided)
@@ -172,4 +193,4 @@ everything to idle.
 | Timing | WNS ≥ 0 at 100 MHz |
 | BRAM | ≈ 14 BRAM36 (reference design: 124.5) |
 | DSP | 8 (reference design: 166) |
-| Latency | ≈ 53,000 cycles ≈ 0.53 ms per image |
+| Latency | ≈ 43,500 cycles ≈ 0.44 ms per image (measured, layer by layer) |

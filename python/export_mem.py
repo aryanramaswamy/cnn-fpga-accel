@@ -163,6 +163,7 @@ def main():
 
     ldir = os.path.join(vdir, "layers"); os.makedirs(ldir, exist_ok=True)
     for i in range(min(args.layers, len(imgs))):
+        write_mem(os.path.join(ldir, f"img{i}_input.mem"), imgs[i], 8)   # the 28x28 image
         for k in ["conv1", "pool1", "conv2", "pool2", "fc1", "fc2"]:
             write_mem(os.path.join(ldir, f"img{i}_{k}.mem"), res[k][i], 8)
         write_mem(os.path.join(ldir, f"img{i}_scores.mem"), res["scores"][i], 32)
