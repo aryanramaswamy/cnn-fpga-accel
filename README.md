@@ -20,6 +20,9 @@ with a UVM testbench.
   - [x] 5a: UVM env (agent, driver, monitors, scoreboard with SV reference model), 7 SVA assertions, MNIST + random sequences: 1,250 images, 0 mismatches
   - [x] 5b: functional coverage, mid-inference resets, 10× faster runs, multi-seed regression: 7/7 runs, 1,713 images, 99% coverage
 - [ ] Phase 6 — board integration (UART, display, PC app)
+  - [x] `uart_rx`, `uart_tx`, `board_top` (7-seg, LEDs, timeout resync), Nexys A7 pin constraints
+  - [x] simulated end to end over UART (`tb_board`), PC drawing app + hardware test script
+  - [ ] on the real board (needs the Phase 7 bitstream)
 - [ ] Phase 7 — Vivado build + timing closure
 - [ ] Phase 8 — measurements + write-up
 
@@ -60,6 +63,8 @@ Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_mo
 | `cnn_top` (whole accelerator) | `tb/unit/tb_cnn_top.sv` | 1,000 MNIST + 4 corner-case images streamed in with random `s_valid` gaps; every class and all 10 scores vs. golden model; reset in the middle of an inference; protocol monitors (`s_ready` low while busy, 1-cycle `done`, results change only on `done`, `dbg_step` in order); timeouts on every wait | PASS (1,004 / 1,004) |
 | SV reference model | `tb/unit/tb_ref_model.sv` | `cnn_ref_pkg` (plain-loop int8 LeNet-5 in SystemVerilog) vs. Python golden model on all 1,004 images | PASS |
 | **UVM** (`cnn_top`) | `tb/uvm/` `full_test` | 1,000 MNIST + 250 constrained-random images (noise, sparse strokes, corner cases), random `s_valid` gaps; scoreboard checks received pixels, class and all 10 scores vs. the SV reference model; 7 SVA protocol assertions always on | PASS (1,250 / 1,250, 0 UVM errors) |
+| `uart_rx`, `uart_tx` | `tb/unit/tb_uart.sv` | all 256 byte values at exact, +3% and -3% baud; bad stop bit -> framing error; glitch ignored; 200-byte TX->RX loopback | PASS |
+| `board_top` (whole board) | `tb/unit/tb_board.sv` | testbench plays the PC over serial: 5 images -> 42-byte reply (class + scores) vs golden model, 7-seg and LEDs; image cut off mid-way -> timeout resync; bytes sent while busy dropped and flagged | PASS |
 | `pool2x2` | `tb/unit/tb_pool.sv` | 10 real passes (pool1/pool2 vs. golden model) + 5 random shapes; write monitor (exactly one write per output, in order); no stray writes; exact cycle count (4 × outputs + 2) | PASS |
 
 Mutation checks (each makes its test FAIL, so the tests really catch these bugs):
@@ -117,6 +122,23 @@ Lessons recorded along the way:
 - SVA failures reported with `$error` don't count in UVM's summary; they now use
   `` `uvm_error ``
 
+## Using the board (Phase 6)
+
+- **Protocol** (USB-UART, 115200 baud, 8N1): the PC sends the 784 pixels of a 28x28
+  image row by row; the board replies with 42 bytes: `0xA5`, the class, then the 10
+  scores as 4-byte little-endian signed integers.
+- **Display**: the predicted digit on the rightmost 7-segment digit (`-` until the
+  first result); the decimal point is lit while computing.
+- **LEDs**: LED0 busy, LED1 result ready, LED2 UART framing error, LED3 byte dropped
+  while busy, LED4 timeout resync, LED11-8 class in binary, LED15 heartbeat.
+  CPU_RESET clears everything.
+- **Self-healing framing**: if an image stops part-way, the board resets the
+  accelerator after 20 ms of silence, so the next image starts at pixel 0.
+- **PC side**: `python/draw_app.py` (draw a digit with the mouse; shows the 28x28
+  image sent, the answer, all 10 scores, and whether the board's scores match the
+  golden model exactly) and `python/board_test.py` (sends MNIST test images and
+  checks every reply bit-exact against the golden model).
+
 ## Number format (details in `docs/design_spec.md`)
 
 - Activations **uint8** (0–255), weights **int8**, biases and accumulators **int32**
@@ -156,6 +178,11 @@ scripts\run_uvm.bat full_test 1000 1       # UVM: 1,000 MNIST + 250 random image
 scripts\run_uvm.bat reset_test 60 2        # UVM: 60 MNIST images, ~40% reset mid-image
 python scripts\regression.py               # every UVM test x several seeds, summary table (~13 min)
 python scripts\regression.py --quick       # same with 1/5 the images (~3 min)
+scripts\run_unit.bat tb_uart               # unit test: UART receiver + transmitter
+scripts\run_unit.bat tb_board              # whole board over a simulated serial line
+python python\draw_app.py --sim            # drawing app without a board (golden model)
+python python\draw_app.py                  # drawing app talking to the board
+python python\board_test.py --n 1000       # real board vs golden model, bit-exact
 ```
 
 ## Folder layout
