@@ -155,6 +155,36 @@ USB-UART; every reply's class and all 10 scores matched the golden model
 (200 / 200), 99.0% accuracy, 80 ms per image (almost all of it the 115,200-baud
 link; the accelerator itself takes 0.43 ms).
 
+## Running on the board (every power-up)
+
+The FPGA forgets its design when it loses power, so load the bitstream each time
+you switch the board on. No rebuild needed (the bitstream stays on the PC).
+
+1. Plug the Nexys A7 into the PC with the micro-USB port labeled **PROG/UART** and
+   turn the **power switch** on.
+2. Open Command Prompt and load the bitstream:
+   ```
+   cd %USERPROFILE%\projects\cnn-fpga-accel
+   scripts\program.bat
+   ```
+   It should end with `Programmed xc7a100t_0 with ...board_top.bit`.
+3. Check the board: the rightmost 7-segment digit shows `-` and LED15 blinks.
+4. Activate the Python environment:
+   ```
+   .venv\Scripts\activate
+   ```
+5. Run the drawing app, or the hardware test:
+   ```
+   python python\draw_app.py
+   python python\board_test.py --n 200
+   ```
+   If the COM port isn't found, check **Device Manager -> Ports (COM & LPT) ->
+   USB Serial Port (COMx)** and add `--port COMx`.
+
+If the build files are missing (fresh clone), run `scripts\build.bat` once first
+(~10 min). If the PC reports "is the bitstream loaded?", the board was power-cycled
+or unplugged: repeat step 2.
+
 ## Using the board (Phase 6)
 
 - **Protocol** (USB-UART, 115200 baud, 8N1): the PC sends the 784 pixels of a 28x28
