@@ -40,7 +40,6 @@ module pool2x2 (
     // ---------------- configuration (held for the whole pass) ----------------
     logic [4:0]  C;
     logic [5:0]  H, W, HO, WO;     // HO, WO = output height / width
-    logic [11:0] PLANE;            // H * W = size of one input channel
 
     // ---------------- issue-stage counters ----------------
     // (c, y, x) = which OUTPUT value we're working on; ph = which of its 4 inputs
@@ -57,9 +56,13 @@ module pool2x2 (
     logic [7:0]  maxv;             // running max of this block's reads so far
     logic        last_d;           // the read arriving now is the very last one
 
-    // Read address for (c, 2y + dy, 2x + dx) with dy = ph[1], dx = ph[0]
-    assign raddr = c * PLANE + ({y, ph[1]}) * W + {x, ph[0]};
-    // {y, ph[1]} is 2*y + dy written as a bit concatenation (shift left, put dy in bit 0)
+    // Read address for (c, 2y + dy, 2x + dx) with dy = ph[1], dx = ph[0].
+    // blk = address of the block's top-left pixel, kept up to date by ADDING
+    // (no multipliers, which were slow): the 4 reads are blk, blk+1, blk+W, blk+W+1.
+    // Next block: +2; at the end of a row: +W+2 (skips the odd row). That same
+    // +W+2 also lands on the next channel, because channels are stored back to back.
+    logic [11:0] blk;
+    assign raddr = blk + (ph[1] ? {6'd0, W} : 12'd0) + {11'd0, ph[0]};
 
     wire last_read = (c == C - 1) && (y == HO - 1) && (x == WO - 1) && (ph == 2'd3);
 
@@ -67,21 +70,21 @@ module pool2x2 (
     always_ff @(posedge clk) begin
         if (rst) begin
             issuing <= 1'b0;
-            c <= '0; y <= '0; x <= '0; ph <= '0; oidx <= '0;
-            C <= '0; H <= '0; W <= '0; HO <= '0; WO <= '0; PLANE <= '0;
+            c <= '0; y <= '0; x <= '0; ph <= '0; oidx <= '0; blk <= '0;
+            C <= '0; H <= '0; W <= '0; HO <= '0; WO <= '0;
         end else if (start && !busy) begin
             C     <= cfg_c;
             H     <= cfg_h;
             W     <= cfg_w;
             HO    <= cfg_h >> 1;
             WO    <= cfg_w >> 1;
-            PLANE <= cfg_h * cfg_w;
-            c <= '0; y <= '0; x <= '0; ph <= '0; oidx <= '0;
+            c <= '0; y <= '0; x <= '0; ph <= '0; oidx <= '0; blk <= '0;
             issuing <= 1'b1;
         end else if (issuing) begin
             ph <= ph + 2'd1;                          // next of the 4 reads
             if (ph == 2'd3) begin                     // block finished -> next output
                 oidx <= oidx + 12'd1;
+                blk  <= (x == WO - 1) ? blk + {6'd0, W} + 12'd2 : blk + 12'd2;
                 if (x == WO - 1) begin
                     x <= '0;
                     if (y == HO - 1) begin

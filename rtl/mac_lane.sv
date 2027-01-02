@@ -14,6 +14,9 @@
 
 `timescale 1ns/1ps
 
+// use_dsp: build the multiply-accumulate in a DSP48 block (what they're for)
+// instead of ~90 LUTs per lane.
+(* use_dsp = "yes" *)
 module mac_lane (
     input  logic               clk,
     input  logic               rst,     // synchronous, active high

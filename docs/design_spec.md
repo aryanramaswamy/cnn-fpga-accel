@@ -1,6 +1,6 @@
 # Design Spec — int8 LeNet-5 Accelerator
 
-Status: Phases 0–4 filled in (RTL complete and verified at unit level).
+Status: complete through Phase 7 (built, timing met at 100 MHz, verified on hardware).
 
 ## 1. Goal
 Classify a 28×28 grayscale handwritten digit (0–9) on a Nexys A7-100T.
@@ -191,7 +191,7 @@ they change other than on `done`).
 |---|---|
 | RTL vs golden model match | 100% of test images |
 | Accuracy (int8) | ≥ 98.5% on MNIST test set (golden model: 98.89%) |
-| Timing | WNS ≥ 0 at 100 MHz |
-| BRAM | ≈ 14 BRAM36 (reference design: 124.5) |
-| DSP | 8 (reference design: 166) |
+| Timing | WNS ≥ 0 at 100 MHz (met: +0.66 ns after replacing address multiplies with running sums) |
+| BRAM | 19.5 BRAM36 measured (estimate was 14; weight ROM packed 8 wide × 2 deep) (reference design: 124.5) |
+| DSP | 9 measured: 8 MAC lanes + 1 output-address multiply (reference design: 166) |
 | Latency | 43,481 cycles ≈ 0.43 ms per image (measured end to end in `tb_cnn_top`) |

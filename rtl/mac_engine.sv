@@ -86,26 +86,42 @@ module mac_engine
                                        // k = c*25 + ky*5 + kx
     logic [$clog2(W_ROM_DEPTH)-1:0] w_grp;  // WBASE + g*K, updated per group
 
+    // Input address, computed by ADDING a step each cycle instead of multiplying
+    // (c*HWIN + (y+ky)*WIN + (x+kx) with two multipliers was the critical timing
+    // path: 12 ns). The loops walk memory in a fixed pattern, so:
+    //   next kx            : +1
+    //   kx wraps, next ky  : +(WIN - 4)
+    //   ky wraps, next c   : +(HWIN - 4*WIN - 4)
+    //   next group         : back to the position's first pixel (a_pos)
+    //   next position      : a_pos + 1, or a_pos + (WIN - WOUT + 1) at a row end
+    logic [11:0] a_cur;                // address being read this cycle
+    logic [11:0] a_pos;                // address of (c=0, ky=0, kx=0) for the current position
+    logic [11:0] STEP_ROW, STEP_CH, STEP_NEXTROW;
+
     wire k_last   = (kk == K - 9'd1);
     wire g_last   = (g == GROUPS - 5'd1);
     wire pos_last = (y == HOUT - 6'd1) && (x == WOUT - 6'd1);
 
     // Addresses (combinational from the counters; the memories register them)
-    assign src_raddr = CONV ? (c * HWIN + (y + ky) * WIN + (x + kx)) : kk[7:0];
+    assign src_raddr = CONV ? a_cur : {4'd0, kk[7:0]};
     assign w_addr    = w_grp + kk;
     assign b_addr    = BBASE + g;
 
     always_ff @(posedge clk) begin
         if (rst) begin
             issuing <= 1'b0;
-            {y, x, pos, g, kk, c, ky, kx, w_grp} <= '0;
+            {y, x, pos, g, kk, c, ky, kx, w_grp, a_cur, a_pos} <= '0;
+            {STEP_ROW, STEP_CH, STEP_NEXTROW} <= '0;
             {CONV, REQ, GROUPS, SHIFT, WIN, HOUT, WOUT, HWIN, HWOUT, NOUT, K, WBASE, BBASE} <= '0;
         end else if (start && !busy) begin
             CONV <= cfg_conv;   REQ <= cfg_requant;  GROUPS <= cfg_groups;
             SHIFT <= cfg_shift; WIN <= cfg_win;      HOUT <= cfg_hout; WOUT <= cfg_wout;
             HWIN <= cfg_hwin;   HWOUT <= cfg_hout * cfg_wout;
             NOUT <= cfg_nout;   K <= cfg_k;          WBASE <= cfg_wbase; BBASE <= cfg_bbase;
-            {y, x, pos, g, kk, c, ky, kx} <= '0;
+            {y, x, pos, g, kk, c, ky, kx, a_cur, a_pos} <= '0;
+            STEP_ROW     <= cfg_win - 12'd4;
+            STEP_CH      <= cfg_hwin - 12'd4 * cfg_win - 12'd4;
+            STEP_NEXTROW <= cfg_win - cfg_wout + 12'd1;
             w_grp   <= cfg_wbase;
             issuing <= 1'b1;
         end else if (issuing) begin
@@ -114,16 +130,19 @@ module mac_engine
                 kk <= kk + 9'd1;
                 if (kx == 3'd4) begin
                     kx <= '0;
-                    if (ky == 3'd4) begin ky <= '0; c <= c + 5'd1; end
-                    else ky <= ky + 3'd1;
-                end else
+                    if (ky == 3'd4) begin ky <= '0; c <= c + 5'd1; a_cur <= a_cur + STEP_CH;  end
+                    else begin            ky <= ky + 3'd1;            a_cur <= a_cur + STEP_ROW; end
+                end else begin
                     kx <= kx + 3'd1;
+                    a_cur <= a_cur + 12'd1;
+                end
             end else begin
                 // ---- group finished ----
                 {kk, c, ky, kx} <= '0;
                 if (!g_last) begin
                     g     <= g + 5'd1;
                     w_grp <= w_grp + K;
+                    a_cur <= a_pos;                      // same position, next group
                 end else begin
                     g     <= '0;
                     w_grp <= WBASE;
@@ -131,8 +150,13 @@ module mac_engine
                         issuing <= 1'b0;                 // that was the very last input
                     else begin
                         pos <= pos + 12'd1;
-                        if (x == WOUT - 6'd1) begin x <= '0; y <= y + 6'd1; end
-                        else x <= x + 6'd1;
+                        if (x == WOUT - 6'd1) begin
+                            x <= '0; y <= y + 6'd1;
+                            a_pos <= a_pos + STEP_NEXTROW; a_cur <= a_pos + STEP_NEXTROW;
+                        end else begin
+                            x <= x + 6'd1;
+                            a_pos <= a_pos + 12'd1;        a_cur <= a_pos + 12'd1;
+                        end
                     end
                 end
             end
@@ -200,30 +224,30 @@ module mac_engine
     end
 
     logic [7:0]  hold  [P];        // requantized results waiting to be written
-    logic [7:0]  hold_o0, hold_n;
-    logic [11:0] hold_pos;
+    logic [7:0]  hold_n;
+    logic [11:0] w_ptr;            // destination address of the value being written
+                                   // (one multiply at capture, then +HWOUT per lane)
     logic        draining;
     logic [3:0]  dp;               // which lane is being written now
     logic signed [31:0] scores [16];
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            draining <= 1'b0; dp <= '0; hold_o0 <= '0; hold_n <= '0; hold_pos <= '0;
+            draining <= 1'b0; dp <= '0; hold_n <= '0; w_ptr <= '0;
             for (int i = 0; i < 16; i++) scores[i] <= '0;
             for (int p = 0; p < P; p++) hold[p] <= '0;
         end else begin
             // ---- drain: one write per cycle ----
             if (draining) begin
                 if (dp == hold_n - 1) draining <= 1'b0;
-                else                  dp <= dp + 4'd1;
+                else begin            dp <= dp + 4'd1; w_ptr <= w_ptr + HWOUT; end
             end
             // ---- capture (always lands after the previous drain finished) ----
             if (s2_last) begin
                 if (REQ) begin
                     for (int p = 0; p < P; p++) hold[p] <= rq[p];
-                    hold_o0  <= s2_o0;
                     hold_n   <= s2_nvalid;
-                    hold_pos <= s2_pos;
+                    w_ptr    <= s2_o0 * HWOUT + s2_pos;      // lane 0's output address
                     draining <= 1'b1;
                     dp       <= '0;
                 end else begin
@@ -236,7 +260,7 @@ module mac_engine
 
     assign dst_we    = draining;
     assign dst_wdata = hold[dp[2:0]];
-    assign dst_waddr = (hold_o0 + dp) * HWOUT + hold_pos;
+    assign dst_waddr = w_ptr;
 
     for (genvar i = 0; i < 16; i++) begin : g_scores
         assign scores_flat[32*i +: 32] = scores[i];

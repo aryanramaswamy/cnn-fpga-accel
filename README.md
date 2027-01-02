@@ -19,11 +19,11 @@ with a UVM testbench.
 - [x] Phase 5 — UVM testbench + regression
   - [x] 5a: UVM env (agent, driver, monitors, scoreboard with SV reference model), 7 SVA assertions, MNIST + random sequences: 1,250 images, 0 mismatches
   - [x] 5b: functional coverage, mid-inference resets, 10× faster runs, multi-seed regression: 7/7 runs, 1,713 images, 99% coverage
-- [ ] Phase 6 — board integration (UART, display, PC app)
+- [x] Phase 6 — board integration (UART, display, PC app)
   - [x] `uart_rx`, `uart_tx`, `board_top` (7-seg, LEDs, timeout resync), Nexys A7 pin constraints
   - [x] simulated end to end over UART (`tb_board`), PC drawing app + hardware test script
-  - [ ] on the real board (needs the Phase 7 bitstream)
-- [ ] Phase 7 — Vivado build + timing closure
+  - [x] on the real board: 200 / 200 images bit-exact vs. the golden model, 99.0% accuracy
+- [x] Phase 7 — Vivado build + timing closure: 100 MHz met (WNS +0.66 ns), 19.5 BRAM, 9 DSP
 - [ ] Phase 8 — measurements + write-up
 
 ## Results so far
@@ -33,6 +33,7 @@ with a UVM testbench.
 | Float (PyTorch, 10 epochs, Adam) | 98.87% |
 | Int8 golden model (integer-only) | 98.89% |
 | RTL (`cnn_top` in xsim, first 1,000 test images) | 98.2% (982 / 1000), bit-exact with the golden model on all 1,004 images |
+| **FPGA (Nexys A7-100T @ 100 MHz, first 200 test images)** | **99.0% (198 / 200), bit-exact with the golden model on 200 / 200** |
 
 - Quantization loss: **−0.02 points** (int8 matches float on 99.92% of images)
 - Parameters: **44,426** (≈ 44 KB at 8 bits)
@@ -45,11 +46,13 @@ One shared engine runs every layer: an **8-lane MAC array** (one DSP each) fed b
 two ping-pong feature-map buffers and a packed weight ROM, driven by a 7-step
 layer table. Pooling is a separate pass; argmax picks the class from fc3's scores.
 
-| | This design (estimate) | Reference repo |
+| | This design (measured, Vivado 2025.2) | Reference repo |
 |---|---|---|
-| BRAM36 | ≈ 14 | 124.5 |
-| DSP | 8 | 166 |
-| Latency | 43,481 cycles per image (0.43 ms @ 100 MHz), measured end to end | — |
+| BRAM36 | **19.5** | 124.5 |
+| DSP | **9** (8 MAC lanes + 1 address multiply) | 166 |
+| LUTs / FFs | 1,294 / 1,668 | — |
+| Clock | 100 MHz, WNS +0.66 ns | 100 MHz |
+| Latency | 43,481 cycles per image (0.43 ms), measured end to end | — |
 
 Details: `docs/design_spec.md` sections 5–7. Estimates: `python python\perf_model.py`.
 
@@ -122,6 +125,36 @@ Lessons recorded along the way:
 - SVA failures reported with `$error` don't count in UVM's summary; they now use
   `` `uvm_error ``
 
+## FPGA build (Phase 7)
+
+`scripts\build.bat` runs Vivado in batch mode (`scripts/build.tcl`): project creation,
+synthesis, place and route, bitstream, reports. `scripts\program.bat` loads it over USB.
+
+| Resource (xc7a100t) | Used | Available | Util |
+|---|---|---|---|
+| Slice LUTs | 1,294 | 63,400 | 2.0% |
+| Slice registers | 1,668 | 126,800 | 1.3% |
+| Block RAM tiles | 19.5 | 135 | 14.4% |
+| DSPs | 9 | 240 | 3.8% |
+
+Where the BRAM goes: weight ROM 16 (5,653 × 64 bits; Vivado stacks it 8 wide × 2 deep),
+feature-map buffers 2, bias ROM 1.5.
+
+**Timing closure story.** The first build missed 100 MHz by 2.8 ns: the critical path
+was the engine's input address `c*HWIN + (y+ky)*WIN + (x+kx)`, two chained DSP
+multipliers plus an adder feeding a BRAM address (12.0 ns). Because the loops walk
+memory in a fixed pattern, the addresses were rewritten as running sums (+1, +row
+step, +channel step; the pool unit uses a block pointer with +2 / +W+2), a classic
+strength reduction. Every unit test still matched with identical cycle counts, and
+the rebuild met timing with +0.66 ns of slack. Putting the MAC lanes on DSPs
+(`use_dsp`) also cut LUTs from 2,352 to 1,294. The worst path is now BRAM output ->
+buffer select -> DSP input (5.1 ns, 1 logic level).
+
+**Hardware test** (`python/board_test.py`): 200 MNIST test images sent over the
+USB-UART; every reply's class and all 10 scores matched the golden model
+(200 / 200), 99.0% accuracy, 80 ms per image (almost all of it the 115,200-baud
+link; the accelerator itself takes 0.43 ms).
+
 ## Using the board (Phase 6)
 
 - **Protocol** (USB-UART, 115200 baud, 8N1): the PC sends the 784 pixels of a 28x28
@@ -183,6 +216,8 @@ scripts\run_unit.bat tb_board              # whole board over a simulated serial
 python python\draw_app.py --sim            # drawing app without a board (golden model)
 python python\draw_app.py                  # drawing app talking to the board
 python python\board_test.py --n 1000       # real board vs golden model, bit-exact
+scripts\build.bat                          # Vivado: synth + impl + bitstream + reports (~10 min)
+scripts\program.bat                        # load the bitstream onto the board
 ```
 
 ## Folder layout
