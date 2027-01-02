@@ -15,8 +15,8 @@ board's scores exactly match the golden model.*
 
 | | |
 |---|---|
-| **Accuracy** (MNIST test set) | 98.87% float, 98.89% int8, **99.0% on the FPGA** (first 200 images) |
-| **Correctness** | bit-exact (class and all 10 scores) with the golden model in every test and on hardware |
+| **Accuracy** (MNIST test set) | 98.87% float, 98.89% int8 (all 10,000 images); **98.2% on the FPGA** (first 1,000 images, identical to the golden model) |
+| **Correctness** | bit-exact (class and all 10 scores) with the golden model in every test, and on **1,000 / 1,000** images on the real board |
 | **Resources** | **19.5 BRAM, 9 DSP**, 1,294 LUTs (reference LeNet-5 design: 124.5 BRAM, 166 DSP) |
 | **Speed** | 100 MHz, **43,481 cycles (0.43 ms) per image** |
 | **Verification** | 8 self-checking testbenches; UVM regression of 7 runs, 1,713 images, 117 mid-inference resets, 99% functional coverage, 7 SVA assertions |
@@ -128,7 +128,7 @@ python scripts\regression.py               # all tests x seeds (~13 min), --quic
 :: 4. hardware
 scripts\build.bat                          # synth + impl + bitstream + reports (~10 min)
 scripts\program.bat
-python python\board_test.py --n 200
+python python\board_test.py --n 1000
 python python\draw_app.py                  # or --sim to run without a board
 ```
 

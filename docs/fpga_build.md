@@ -72,4 +72,10 @@ every reply (class and all 10 scores) with the golden model:
 
 | Images | Bit-exact vs. golden model | Accuracy | Time per image |
 |---|---|---|---|
-| 200 | 200 / 200 | 99.0% (198 / 200) | 80 ms (the 115,200-baud link; compute is 0.43 ms) |
+| 200 | 200 / 200 | 99.0% (198 / 200) | 80.4 ms |
+| 1,000 | **1,000 / 1,000** | 98.2% (982 / 1,000) | 80.3 ms |
+
+Almost all of the 80 ms is the 115,200-baud link (784 bytes in, 42 out); the
+accelerator itself takes 0.43 ms. The 98.2% on the first 1,000 images is exactly what
+the golden model and the RTL simulation score on the same images (the first 200
+happen to be easier). On all 10,000 test images the golden model scores 98.89%.
